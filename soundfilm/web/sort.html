@@ -110,6 +110,15 @@ main { padding: 14px 20px 110px; }
   background: linear-gradient(90deg, transparent 33.2%, rgba(255,255,255,.25) 33.3%, transparent 33.5%, transparent 66.5%, rgba(255,255,255,.25) 66.6%, transparent 66.8%),
               linear-gradient(0deg, transparent 33.2%, rgba(255,255,255,.25) 33.3%, transparent 33.5%, transparent 66.5%, rgba(255,255,255,.25) 66.6%, transparent 66.8%); }
 .cropping .frame .thirds { display: block; }
+/* a see-through + at the centre of the frame while cropping: arms 22% of the frame's height (the frame is always
+   16:9, so 12.375% of its width is the same length), white over a soft dark edge so it shows on bright photos too */
+.frame .centre { position: absolute; inset: 0; display: none; pointer-events: none;
+  background:
+    linear-gradient(rgba(255,255,255,.6), rgba(255,255,255,.6)) center / 1.5px 22% no-repeat,
+    linear-gradient(rgba(255,255,255,.6), rgba(255,255,255,.6)) center / 12.375% 1.5px no-repeat,
+    linear-gradient(rgba(0,0,0,.28), rgba(0,0,0,.28)) center / 3.5px calc(22% + 2px) no-repeat,
+    linear-gradient(rgba(0,0,0,.28), rgba(0,0,0,.28)) center / calc(12.375% + 2px) 3.5px no-repeat; }
+.cropping .frame .centre { display: block; }
 .zbar.cbar { display: none; }
 .tilt { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); color: var(--muted); }
 .tilt input[type=range] { accent-color: var(--accent); width: 150px; }
@@ -473,7 +482,7 @@ function drawFrame() {
   let f = $('#zwrap .frame');
   if (!W || !H || !p) { if (f) f.hidden = true; return; }
   if (!f) {
-    $('#zwrap').insertAdjacentHTML('beforeend', '<div class="frame"><div class="thirds"></div><i class="hd nw" data-c="nw"></i><i class="hd ne" data-c="ne"></i><i class="hd sw" data-c="sw"></i><i class="hd se" data-c="se"></i></div>');
+    $('#zwrap').insertAdjacentHTML('beforeend', '<div class="frame"><div class="thirds"></div><div class="centre"></div><i class="hd nw" data-c="nw"></i><i class="hd ne" data-c="ne"></i><i class="hd sw" data-c="sw"></i><i class="hd se" data-c="se"></i></div>');
     f = $('#zwrap .frame'); bindCrop(f);
   }
   const r = editing || (p.crop && 'w' in p.crop ? p.crop : centreRect(W, H));
