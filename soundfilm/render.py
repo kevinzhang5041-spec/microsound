@@ -76,15 +76,16 @@ def _segment(job: dict) -> np.ndarray:
     return fps_
 
 
-def mux(parts: list[Path], dst: Path, track: Path, t0: float, dur: float, bitrate: str, lead: float = 0.0) -> None:
+def mux(parts: list[Path], dst: Path, track: Path, t0: float, dur: float, bitrate: str, lead: float = 0.0,
+        tail: float = 0.0) -> None:
     """Join the video segments (stream copy) and add the soundtrack, trimmed to [t0, t0 + dur) exactly, after
-    `lead` seconds of silence (the title card)."""
+    `lead` seconds of silence (the title card) and before `tail` seconds of it (the end card)."""
     lst = dst.with_suffix(".txt")
     # absolute paths: the concat demuxer reads relative ones from the list's own folder, not the cwd
     lst.write_text("".join("file '{}'\n".format(str(Path(p).resolve()).replace("'", "'\\''")) for p in parts))
     delay = f"aresample=48000,adelay=delays={int(round(lead * 48000))}S:all=1," if lead > 0 else ""
     af_chain = (f"atrim=start={t0:.6f}:duration={dur:.6f},asetpts=PTS-STARTPTS,{delay}"
-                f"apad=whole_dur={lead + dur:.6f}")
+                f"apad=whole_dur={lead + dur + tail:.6f}")
     cmd = [af.tool("ffmpeg"), "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(track),
            "-map", "0:v:0", "-map", "1:a:0", "-af", af_chain, "-c:v", "copy", "-c:a", "aac", "-b:a", bitrate,
            "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-f", "mp4", str(dst)]
@@ -141,7 +142,11 @@ def render(root: Path, cfg: dict, *, seed: int | None = None, debug_: bool = Fal
     T = title.frames(cfg) if f0 == 0 else 0           # the title card: before a full render, or a preview from 0
     if T:
         log(f"title card: {T / fps:.1f} s in silence, over {'the background video' if bg else 'black'}, then the film")
-    frames_out = title.rows(cfg, bg, T, rows[0]["band"] if rows else 0) + rows
+    E = title.frames(cfg, "end_card") if f1 == an.n else 0   # the end card: after a full render, or a preview to the end
+    if E:
+        log(f"end card: {E / fps:.1f} s in silence after the film, over {'the background video' if bg else 'black'}")
+    frames_out = (title.rows(cfg, bg, T, rows[0]["band"] if rows else 0) + rows
+                  + title.rows(cfg, bg, E, rows[-1]["band"] if rows else 0, "end_card"))
     total = len(frames_out)
 
     renders = root / cfg["paths"]["renders"]
@@ -203,7 +208,7 @@ def render(root: Path, cfg: dict, *, seed: int | None = None, debug_: bool = Fal
                     break
             fp = [f.result() for f in futs]
         mux([Path(j["out"]) for j in seg_jobs], tmp, an.track, f0 / fps, len(rows) / fps,
-            cfg["video"]["audio_bitrate"], lead=T / fps)
+            cfg["video"]["audio_bitrate"], lead=T / fps, tail=E / fps)
         os.replace(tmp, dst)
         ok = True
     except BaseException:
@@ -220,6 +225,7 @@ def render(root: Path, cfg: dict, *, seed: int | None = None, debug_: bool = Fal
     np.save(sidecar(dst, ".fp.npy"), np.concatenate(fp))
     secs = time.time() - t_start
     meta = dict(video=dst.name, seed=seed, fps=fps, first_frame=f0, end_frame=f1, frames=total, title_frames=T,
+                end_card_frames=E,
                 width=W, height=H,
                 debug=debug_, preview=list(preview) if preview else None, track=str(an.track),
                 background=bg["name"] if bg else None, clips=len(need),

@@ -287,7 +287,7 @@ def _renders(cfg) -> list[dict]:
         if mp.exists():
             try:
                 m = json.loads(mp.read_text())
-                e["meta"] = {k: m.get(k) for k in ("seed", "frames", "fps", "first_frame", "title_frames", "preview",
+                e["meta"] = {k: m.get(k) for k in ("seed", "frames", "fps", "first_frame", "title_frames", "end_card_frames", "preview",
                                                    "debug", "cuts", "width", "height", "seconds", "fps_rendered")}
             except (json.JSONDecodeError, OSError):
                 pass
@@ -792,29 +792,38 @@ def score_stats(sc) -> dict:
         photos=len({r["name"] for r in cuts}), warnings=sc.warnings)
 
 
-def _look(cfg: dict, sc, t: float, views: dict, n: int = 4, bg: dict | None = None) -> str | None:
-    """The first n cut frames from t seconds, 960x540 each, tiled 2x2 with a label: a JPEG data URL.
-    With a background video, the last tile is its first frame from t instead."""
+def _look(cfg: dict, sc, t: float, views: dict, n: int = 4, bg: dict | None = None,
+          t1: float | None = None) -> tuple[str | None, list[str]]:
+    """The first n cut frames from t seconds, 960x540 each, tiled 2x2 with a label: a JPEG data URL, and which
+    cards it shows. With a background video, the last tile is its first frame from t instead. A preview from 0 s
+    opens with the title card, and one that runs to the end of the track (t1) closes with the end card: they
+    take the first and the last tile."""
     import base64
     from .frames import FrameRenderer
     fps = cfg["video"]["fps"]
     k0 = int(round(max(0.0, t) * fps))
-    picks = [r for r in sc.rows[k0:] if r["kind"] == "cut"][:n]
+    from . import title as titlemod
+    head, tail = [], []                                    # tiles that always show; the cuts fill the rest
+    T = titlemod.frames(cfg) if t <= 0 else 0              # from 0 s the film opens with the title card
+    if T:
+        head.append(titlemod.rows(cfg, bg, T, sc.rows[0]["band"] if sc.rows else 0)[T // 2])
     if bg:
         shown = [r for r in sc.rows[k0:] if r["bg"] >= 0]
         full = [r for r in shown if r["bg_gain"] >= float(cfg["background"]["level"]) - 1e-6]
         if shown:
-            picks = picks[:n - 1] + [(full or shown)[0]]
-    from . import title as titlemod
-    T = titlemod.frames(cfg) if t <= 0 else 0              # from 0 s the film opens with the title card
-    if T:
-        picks = [titlemod.rows(cfg, bg, T, sc.rows[0]["band"] if sc.rows else 0)[T // 2]] + picks[:n - 1]
+            tail.append((full or shown)[0])
+    E = titlemod.frames(cfg, "end_card") if t1 is not None and round(t1 * fps) >= len(sc.rows) else 0
+    if E:                                                  # a preview to the end of the track closes with the end card
+        tail.append(titlemod.rows(cfg, bg, E, sc.rows[-1]["band"] if sc.rows else 0, "end_card")[E // 2])
+    cuts = [r for r in sc.rows[k0:] if r["kind"] == "cut"]
+    picks = head + cuts[:max(0, n - len(head) - len(tail))] + tail
+    cards = (["title"] if T else []) + (["end"] if E else [])
     if not picks:
-        return None
+        return None, cards
     W, H = 960, 540
     bkey = [cfg["background"], bg["path"], _mtime(Path(bg["path"])), bg["levels"]] if bg else None
     key = config.digest([cfg["ascii"], cfg["treatments"], cfg["editing"]["flash"], cfg["seed"],
-                         [b["chars"] for b in sc.bands], views, bkey, cfg["title"]])
+                         [b["chars"] for b in sc.bands], views, bkey, cfg["title"], cfg["end_card"]])
     if _SIM.get("fr_key") != key:
         if _SIM.get("fr"):
             _SIM["fr"].close()
@@ -826,7 +835,9 @@ def _look(cfg: dict, sc, t: float, views: dict, n: int = 4, bg: dict | None = No
     tiles = []
     for r in picks:
         img = fr.render(r)
-        if r.get("title"):
+        if r.get("title") and r.get("card") == "end_card":
+            lab = f"end card ({E / fps:g} s after the film)" + ("  over the background video" if r["bg"] >= 0 else "")
+        elif r.get("title"):
             lab = f"title card ({T / fps:g} s before the film)" + ("  over the background video" if r["bg"] >= 0 else "")
         elif r["image"] is None:
             lab = f"{r['frame'] / fps:7.2f}s  background video ({r['kind']})  frame {r['bg']}"
@@ -843,7 +854,7 @@ def _look(cfg: dict, sc, t: float, views: dict, n: int = 4, bg: dict | None = No
     cv2.line(grid, (W, 0), (W, grid.shape[0]), (60, 60, 60), 2)
     cv2.line(grid, (0, H), (grid.shape[1], H), (60, 60, 60), 2)
     ok, buf = cv2.imencode(".jpg", cv2.cvtColor(grid, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 86])
-    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode(), cards
 
 
 def act_simulate(req: dict) -> dict:
@@ -871,7 +882,9 @@ def act_simulate(req: dict) -> dict:
         out["stats"]["usage"] = score.pool_usage(sc, pools, an.fps)["pools"]
         out["stats"]["sections"] = sc.sections
         if req.get("look", True):
-            out["look"] = _look(cfg, sc, float(req.get("t") or 0), views, bg=bg)
+            t1 = req.get("t1")
+            out["look"], out["look_cards"] = _look(cfg, sc, float(req.get("t") or 0), views, bg=bg,
+                                                   t1=float(t1) if t1 not in (None, "") else None)
     return out
 
 
@@ -1099,6 +1112,7 @@ def edl_frames(video: str) -> dict:
     rows = score.read_edl(p)
     return {"fps": meta.get("fps", 24), "first_frame": int(rows[0]["frame"]) if rows else 0,
             "title_frames": int(meta.get("title_frames") or 0),
+            "end_card_frames": int(meta.get("end_card_frames") or 0),
             "name": [r["name"] for r in rows], "kind": [r["kind"] for r in rows],
             "crop": [r.get("crop", "") for r in rows], "view": [r.get("view", "") for r in rows],
             "layer": [r.get("layer_name", "") for r in rows],

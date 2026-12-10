@@ -106,6 +106,16 @@ title:                          # a title card before the film: your words in a 
   margin: 0.05                  # distance from the frame's edges, as a share of the frame height
   color: ""                     # text colour ("" = ascii.tint)
 
+end_card:                       # the same after the film: your words in a corner, over the background video, which
+                                # carries on from where the film left it
+  enabled: true                 # nothing shows until `text` has words in it
+  text: ""                      # the words; a new line in the dashboard, or \n here: "thanks to\nmy friends"
+  seconds: 5.0                  # how long it shows after the film's last frame, in silence
+  corner: top-right             # top-right | top-left | bottom-right | bottom-left | centre
+  size: 0.03                    # height of a line of text, as a share of the frame height
+  margin: 0.05                  # distance from the frame's edges, as a share of the frame height
+  color: ""                     # text colour ("" = ascii.tint)
+
 ascii:
   resolution:                   # RMS -> characters across the frame
     cols_quiet: 15

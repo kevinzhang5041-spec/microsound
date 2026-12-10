@@ -938,6 +938,15 @@ const TUNE = [
     R('title.margin', 'margin', 0, 0.2, 0.005, 'Distance from the edges of the frame, as a share of its height.'),
     {p: 'title.color', label: 'colour', kind: 'color', hint: 'The text colour. Empty: the mono tint.'},
   ]},
+  {group: 'End card', note: 'the same after the film: your words in a corner, over the background video, in silence', items: [
+    {p: 'end_card.text', label: 'text', kind: 'textarea', placeholder: 'thanks to\nmy friends', hint: 'The words, line by line. Empty: no end card. A full render ends with it, and so does a preview that runs to the end of the track (the live frames show it then too).'},
+    {p: 'end_card.enabled', label: 'show it', kind: 'bool', hint: 'Off: no end card, but the text is kept.'},
+    R('end_card.seconds', 'seconds', 1, 15, 0.5, 'How long the card shows after the film\'s last frame, in silence.'),
+    {p: 'end_card.corner', label: 'corner', kind: 'select', options: ['top-right', 'top-left', 'bottom-right', 'bottom-left', 'centre']},
+    R('end_card.size', 'text size', 0.01, 0.1, 0.001, 'Height of a line of text, as a share of the frame height.'),
+    R('end_card.margin', 'margin', 0, 0.2, 0.005, 'Distance from the edges of the frame, as a share of its height.'),
+    {p: 'end_card.color', label: 'colour', kind: 'color', hint: 'The text colour. Empty: the mono tint.'},
+  ]},
   {group: 'Background video', note: 'a clip instead of black (add it under Inputs); the last live frame shows it', items: [
     {p: 'background.enabled', label: 'use it', kind: 'bool', hint: 'Off: black, as before. Nothing happens until there is a video in the background box.'},
     {p: 'background.show_in', label: 'shows in', kind: 'select', options: ['black', 'silence'], hint: 'black: every frame that would be black (silence, before the first hit, after a shot fades). silence: only where the track itself is silent.'},
@@ -1063,6 +1072,7 @@ $('#tuneSavePreview').onclick = async () => { const p = previewRange(); if (p &&
 let simSeq = 0, simTimer = null, savedStats = null, lookStarted = false;
 function simulateSoon(ms = 350) { clearTimeout(simTimer); simTimer = setTimeout(simulate, ms); }
 $('#pStart').addEventListener('change', () => simulateSoon(0));
+$('#pEnd').addEventListener('change', () => simulateSoon(0));      // to the end of the track: the end card shows
 async function simulate() {
   if (!S || !cfgVals) return;
   const ready = S.track && S.track.name && ['bright', 'texture', 'dark'].some(k => S.pools && S.pools[k] && S.pools[k].count);
@@ -1070,15 +1080,16 @@ async function simulate() {
   const seq = ++simSeq, t = parseFloat($('#pStart').value) || 0;
   $('#lookSpin').classList.add('on');
   try {
-    const r = await api('/api/simulate', {changes: pending, t});
+    const t1 = $('#pEnd').value === '' ? null : parseFloat($('#pEnd').value);
+    const r = await api('/api/simulate', {changes: pending, t, t1});
     if (seq !== simSeq) return;
     const dirty = Object.keys(pending).length > 0;
     if (!dirty) savedStats = r.stats;
     $('#lookImg').hidden = !r.look; $('#lookEmpty').hidden = !!r.look;
     if (r.look) $('#lookImg').src = r.look;
     else $('#lookEmpty').textContent = 'No cuts after the preview start.';
-    const card = t <= 0 && cur('title.enabled') !== false && String(cur('title.text') || '').trim();
-    $('#lookCap').textContent = `${card ? 'the title card, then the ' : ''}first cuts from ${fmtT(t)} (the preview start)${r.background ? ', then the background video' : ''}, ${dirty ? 'with your unsaved changes' : 'as saved'}`;
+    const cards = r.look_cards || [];
+    $('#lookCap').textContent = `${cards.includes('title') ? 'the title card, then the ' : ''}first cuts from ${fmtT(t)} (the preview start)${r.background ? ', then the background video' : ''}${cards.includes('end') ? ', then the end card (the preview runs to the end)' : ''}, ${dirty ? 'with your unsaved changes' : 'as saved'}`;
     drawStats(r.stats, dirty ? savedStats : null);
     secStats = r.stats.sections || null; if (SS && $('#seclist')) drawSecList();
   } catch (e) {
@@ -1158,6 +1169,13 @@ function showFrame(force = false, mediaTime = null) {
     lastIdx = -2; lastPhoto = null;
     $('#pimg').classList.add('dim'); $('#pcrop').hidden = true; $('#pnote').hidden = false; $('#pnote').textContent = 'title card';
     setHTML($('#pcap'), `<span class="k">title card</span> ${fmtT(t)} · the film starts at ${fmtT(edl.title_frames / edl.fps)}`);
+    return;
+  }
+  if (k >= n && edl.end_card_frames) {
+    if (lastIdx === -3 && !force) return;
+    lastIdx = -3; lastPhoto = null;
+    $('#pimg').classList.add('dim'); $('#pcrop').hidden = true; $('#pnote').hidden = false; $('#pnote').textContent = 'end card';
+    setHTML($('#pcap'), `<span class="k">end card</span> ${fmtT(t)} · the film ended at ${fmtT((edl.title_frames + n) / edl.fps)}`);
     return;
   }
   const i = Math.max(0, Math.min(n - 1, k));
@@ -1356,9 +1374,12 @@ function saveSections(ms = 200) {
 function playT() {
   const v = $('#video'), r = ((S && S.renders) || []).find(x => x.name === selVideo);
   if (!r || v.hidden || !v.duration) return null;
-  return renderStart(r) + Math.max(0, v.currentTime - titleSec(r));
+  return renderStart(r) + Math.min(filmSec(r), Math.max(0, v.currentTime - titleSec(r)));
 }
 const titleSec = r => r.meta && r.meta.title_frames && r.meta.fps ? r.meta.title_frames / r.meta.fps : 0;
+const endSec = r => r.meta && r.meta.end_card_frames && r.meta.fps ? r.meta.end_card_frames / r.meta.fps : 0;
+// the film itself, without the cards (meta.frames counts them too)
+const filmSec = r => r.meta && r.meta.frames && r.meta.fps ? r.meta.frames / r.meta.fps - titleSec(r) - endSec(r) : Infinity;
 // where a render starts in the track: its first frame (a preview from 13.01 s starts on the frame at 13.0 s)
 const renderStart = r => r.meta && r.meta.first_frame != null && r.meta.fps ? r.meta.first_frame / r.meta.fps
   : (r.meta && r.meta.preview ? r.meta.preview[0] : 0);

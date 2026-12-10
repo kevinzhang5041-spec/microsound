@@ -134,6 +134,8 @@ def assign(rows: list[dict], cfg: dict, bg: dict | None) -> None:
         else:
             r["bg"], r["bg_gain"] = -1, 0.0
             run = 0
+    if bg:                                          # where the clock stands after the film: the end card goes on from there
+        bg["clock_end"] = (rows[-1]["frame"] + 1 + lead if rows else lead) if b["clock"] == "film" else shown
 
 
 class Reader:

@@ -25,6 +25,7 @@ Put your files here:
 | `images/dark/` | scans for low, heavy sounds |
 | `background/video.mov` | optional: a clip that plays instead of black (`.mp4` / `.m4v` work too) |
 | `title:` in `config.yaml` | optional: a title card before the film (Tune → Title card) |
+| `end_card:` in `config.yaml` | optional: an end card after the film (Tune → End card) |
 
 Then:
 
@@ -154,6 +155,14 @@ Type the words in Tune → **Title card**, one line per line (an empty line leav
 
 The text is plain, in the characters' monospace font, and it holds still: no grain or gate weave on it. Every full render starts with the card, and so does a preview from 0 s. The live frames in Tune show it first when the preview start is 0. Nothing changes until there's text: without it the film is exactly what it was before. `verify` checks that the card is silent and that the music starts exactly when it ends.
 
+### An end card
+
+The film can also close with an end card, which works the same way: your words in a corner, over the background video (or black), in silence. It comes straight after the film's last frame, so the film gets that much longer again. The background video carries on under it from where the film left it, whichever **clock** it uses, so there's no jump.
+
+Its options are in Tune → **End card**, or under `end_card:` in `config.yaml`. They are the same as the title card's: text, show it, seconds, corner, text size, margin and colour. The two cards are set separately, so each can have its own words, corner and length.
+
+Every full render ends with the card, and so does a preview that runs to the end of the track. The live frames in Tune show it as the last tile when the preview's **to** reaches the end of the track. While the end card plays, the photo panel says so, and the playhead on the track stays at the film's end. Without text the film is exactly what it was before. `verify` checks that the end card is silent: it skips the first 50 ms, where the audio encoder can ring briefly after the music stops.
+
 ### Sorting photos automatically
 
 ```bash
@@ -244,12 +253,13 @@ That analyses the track, renders the full film, a `--debug` film and a 13-17 s p
 - **frames**: the decoded video matches, frame by frame, what the renderer sent to the encoder. So nothing was dropped, duplicated or shifted.
 - **audio**: the muxed soundtrack is cross-correlated with the original at points from start to end. It passes if it's within 1 ms everywhere, which also rules out drift. A delay of 10 ms shows up as 480 samples and fails. Onsets re-detected from the AAC are listed for information. In a dense track a few land on a neighbouring peak, which is the detector, not timing.
 - **blind**: from pixels and sound only: for each isolated onset, does the biggest burst of new light happen on that exact frame? Onsets right next to the background video are left out, because the video brings light of its own when a shot ends.
-- **duration**: the video and audio streams match the track (or the preview range), plus the title card
+- **duration**: the video and audio streams match the track (or the preview range), plus the title and end cards
 - **title**: the title card is silent, and the music starts exactly when it ends
+- **end card**: the end card is silent
 - **truth** (test track only): detected onsets vs the times the sounds were actually placed at
 
 ## Code
 
-`soundfilm/`: `analysis.py` (librosa features, `analysis.json`), `score.py` (the mapping rules, one decision per frame), `sets.py` (photo sets and track sections), `clips.py` (video clips in the pools), `splitclips.py` (long videos cut into pieces), `background.py` (the video instead of black), `title.py` (the title card), `frames.py` (draws a frame: crop, layer, colour, exposure, then `ascii_film`, then grain and jitter), `render.py` (parallel segments → x264 → mux), `debug.py` (overlay), `plot.py`, `verify.py`, `testgen.py`, `dashboard.py` + `web/index.html`, `web/sort.html` and `web/drag.js` (`./film dashboard`), `__main__.py` (the `./film` command).
+`soundfilm/`: `analysis.py` (librosa features, `analysis.json`), `score.py` (the mapping rules, one decision per frame), `sets.py` (photo sets and track sections), `clips.py` (video clips in the pools), `splitclips.py` (long videos cut into pieces), `background.py` (the video instead of black), `title.py` (the title and end cards), `frames.py` (draws a frame: crop, layer, colour, exposure, then `ascii_film`, then grain and jitter), `render.py` (parallel segments → x264 → mux), `debug.py` (overlay), `plot.py`, `verify.py`, `testgen.py`, `dashboard.py` + `web/index.html`, `web/sort.html` and `web/drag.js` (`./film dashboard`), `__main__.py` (the `./film` command).
 
 Speed: about 190 frames/s at 1080p on an Apple M5 Pro, so a 3-minute film takes about 25 s.
